@@ -1,0 +1,151 @@
+# =============================================================================
+# Agilix Data Tier — server internal (5 vCPU / 5 GB RAM / 40 GB)
+# Dijalankan dengan docker compose biasa (bukan Swarm stack):
+#   docker compose -f data-tier/docker-compose.yml --env-file data-tier/.env up -d
+# Semua service tersambung ke dua overlay network attachable milik Swarm:
+#   infra_net      → dipakai console + nginx
+#   agilix_network → dipakai POS (nama ini sudah fixed di workflow repo POS)
+# Tidak ada port yang dibuka ke host; akses publik hanya lewat Nginx.
+# =============================================================================
+name: agilix-data
+
+networks:
+  infra_net:
+    external: true
+  agilix_network:
+    external: true
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+  backups:
+
+x-both-nets: &both-nets
+  networks: [infra_net, agilix_network]
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: { max-size: '10m', max-file: '3' }
+
+services:
+  # ---------------------------------------------------------------------------
+  # PostgreSQL 16 — satu instance, dua database:
+  #   agilix_console (user agilix_console)  → console service
+  #   saji_demo      (user saji_demo)       → POS demo
+  # Database + user dibuat otomatis oleh init/01-databases.sh saat volume
+  # pertama kali dibuat.
+  # ---------------------------------------------------------------------------
+  db-agilix:
+    image: postgres:16-alpine
+    container_name: db-agilix
+    restart: always
+    <<: [*both-nets, *logging]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: postgres
+      CONSOLE_DB_PASSWORD: ${CONSOLE_DB_PASSWORD}
+      SAJI_DEMO_DB_PASSWORD: ${SAJI_DEMO_DB_PASSWORD}
+    # Tuning untuk RAM 5 GB (Postgres berbagi server dengan app + MinIO)
+    command: >
+      postgres
+      -c shared_buffers=1GB
+      -c effective_cache_size=2560MB
+      -c work_mem=8MB
+      -c maintenance_work_mem=128MB
+      -c max_connections=100
+      -c wal_buffers=16MB
+      -c random_page_cost=1.1
+      -c effective_io_concurrency=200
+      -c log_min_duration_statement=1000
+    shm_size: 256mb
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER} -d postgres']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # Redis — dipakai console (token blacklist, BullMQ, rate limit).
+  # noeviction wajib untuk BullMQ.
+  # ---------------------------------------------------------------------------
+  agilix-redis:
+    image: redis:7-alpine
+    container_name: agilix-redis
+    restart: always
+    <<: [*both-nets, *logging]
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD}
+      --maxmemory 192mb
+      --maxmemory-policy noeviction
+      --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a "$$REDIS_PASSWORD" --no-auth-warning ping | grep PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+
+  # ---------------------------------------------------------------------------
+  # Object storage POS (kompatibel S3/MinIO).
+  #   API     :9000 → https://s3.agilix.id
+  #   Console :9001 → https://minio-admin.agilix.id
+  #
+  # Image: pgsty/silo — fork MinIO yang dirawat komunitas Pigsty (AGPL-3.0).
+  # Image resmi minio/minio sudah tidak tersedia di Docker Hub/quay.io sejak
+  # MinIO menghentikan rilis community edition. Env MINIO_* dan perintah
+  # "server" tetap kompatibel. Nama service tetap agilix-minio.
+  # Pin ke tag rilis (bukan latest) supaya upgrade terkontrol.
+  # ---------------------------------------------------------------------------
+  agilix-minio:
+    image: pgsty/silo:RELEASE.2026-12-07T07-00-00Z
+    container_name: agilix-minio
+    restart: always
+    <<: [*both-nets, *logging]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BROWSER_REDIRECT_URL: https://minio-admin.agilix.id
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ['CMD', 'mc', 'ready', 'local']
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # ---------------------------------------------------------------------------
+  # Backup harian kedua database (pg_dump terkompresi) ke volume "backups".
+  # Volume ini ada di disk yang sama — salin ke luar server (lihat README).
+  # ---------------------------------------------------------------------------
+  postgres-backup:
+    image: prodrigestivill/postgres-backup-local:16-alpine
+    container_name: postgres_backup
+    restart: always
+    <<: [*both-nets, *logging]
+    environment:
+      POSTGRES_HOST: db-agilix
+      POSTGRES_DB: agilix_console,saji_demo
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      SCHEDULE: '0 2 * * *'
+      TZ: Asia/Jakarta
+      BACKUP_KEEP_DAYS: 7
+      BACKUP_KEEP_WEEKS: 4
+      BACKUP_KEEP_MONTHS: 3
+      HEALTHCHECK_PORT: 8080
+    volumes:
+      - backups:/backups
+    depends_on:
+      db-agilix:
+        condition: service_healthy

@@ -1,0 +1,8 @@
+# Secret — jangan pernah di-commit
+.env
+*/.env
+
+# Config Nginx yang sedang aktif di server (salinan bootstrap.conf / default.conf)
+nginx/active.conf
+
+.DS_Store

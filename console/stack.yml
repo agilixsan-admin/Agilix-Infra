@@ -1,0 +1,42 @@
+# =============================================================================
+# Console service — Swarm stack "console"
+# Sementara di repo infra sampai Fase 1 (CI console) memindahkannya ke repo console.
+# Deploy lewat console/deploy.sh, jangan langsung.
+#
+# Hanya memakai env_file (tanpa blok environment: ${...}) supaya isi .env
+# tidak tertimpa nilai kosong.
+# =============================================================================
+networks:
+  infra_net:
+    external: true
+  agilix_network:
+    external: true
+
+services:
+  app-console:
+    image: agilix-console:${TAG:-latest}
+    env_file:
+      - /opt/agilix/infra/console/.env
+    # agilix_network: supaya console bisa kirim webhook ke POS demo lewat jaringan internal
+    networks: [infra_net, agilix_network]
+    deploy:
+      # WAJIB 1 replika: scheduler invoice (CronJob) belum memakai lock,
+      # >1 replika = email reminder/overdue terkirim dobel.
+      replicas: 1
+      resources:
+        limits: { cpus: '1.0', memory: 384M }
+        reservations: { cpus: '0.1', memory: 128M }
+      restart_policy: { condition: on-failure, delay: 5s, max_attempts: 5 }
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        order: stop-first
+    healthcheck:
+      test: ['CMD', 'wget', '--no-verbose', '--tries=1', '--spider', 'http://localhost:3000/api/v1/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
