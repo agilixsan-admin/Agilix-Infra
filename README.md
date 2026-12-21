@@ -87,7 +87,7 @@ agilix-infra/
 │   └── stg/                      varian server bersama: di-mount ke conf.d stg_nginx
 ├── console/
 │   ├── stack.yml                 stack Swarm "console"
-│   ├── deploy.sh                 build + migrasi + deploy console
+│   ├── deploy.sh                 tarik image GHCR + migrasi + deploy console (dipanggil CI)
 │   └── .env.example
 ├── saji-demo/
 │   └── .env.example              .env POS demo → disalin ke /home/deploy/agilix-pos/.env
@@ -282,6 +282,7 @@ ssh-copy-id -i ~/.ssh/agilix_ci.pub deploy@<IP_SERVER>
 | `SERVER_USER` | `deploy` |
 | `SERVER_PORT` | `22` |
 | `SERVER_SSH_KEY` | isi `~/.ssh/agilix_ci` (private key) |
+| `GHCR_DEPLOY_TOKEN` | PAT classic dengan scope `read:packages` (boleh sama dengan repo POS) |
 
 **Repo `pos-erp-agilix-service`**: Settings → Secrets and variables → Actions:
 
@@ -297,22 +298,33 @@ ssh-copy-id -i ~/.ssh/agilix_ci.pub deploy@<IP_SERVER>
 
 ## 9. Deploy console
 
-Workflow console di repo saat ini **hanya mengirim source** ke `/home/agilix-data-tier/console-prod`. Build, migrasi, dan deploy dijalankan oleh `console/deploy.sh`.
+Alurnya sama dengan POS: CI repo console menjalankan test → build image →
+push ke GHCR (`ghcr.io/agilixsan-admin/agilix-console-service:sha-xxxxxxx`) →
+SSH ke server sebagai `deploy` → `console/deploy.sh <image>` (tarik image,
+migrasi, deploy stack `console`). Server tidak menerima source code.
 
-1. Push ke `main` di repo console, atau jalankan ulang workflow-nya. Tunggu job `deploy` selesai.
-2. Di server, deploy pertama kali sekalian seed:
+Sekali saja, izinkan user `deploy` membaca `console/.env`:
+
+```bash
+sudo chgrp deploy /opt/agilix/infra/console/.env && sudo chmod 640 /opt/agilix/infra/console/.env
+```
+
+1. Push ke `main` di repo console (atau **Re-run all jobs** run terakhir dari `main`).
+   Tunggu job `deploy` hijau. Kalau console tidak sehat dengan image baru,
+   Swarm otomatis rollback dan job `deploy` gagal (merah).
+2. Deploy pertama: buat super admin + email template (di server):
 
 ```bash
 /opt/agilix/infra/console/deploy.sh --seed
 ```
 
-3. Deploy berikutnya, setiap selesai CI:
+Login super admin memakai `SEED_SUPER_ADMIN_EMAIL` dan `SEED_SUPER_ADMIN_PASSWORD` dari `console/.env`.
+
+Rollback manual ke versi tertentu (tag `sha-...` ada di halaman Packages repo console):
 
 ```bash
-/opt/agilix/infra/console/deploy.sh
+sudo -u deploy /opt/agilix/infra/console/deploy.sh ghcr.io/agilixsan-admin/agilix-console-service:sha-xxxxxxx
 ```
-
-Login super admin memakai `SEED_SUPER_ADMIN_EMAIL` dan `SEED_SUPER_ADMIN_PASSWORD` dari `console/.env`.
 
 ---
 
@@ -451,11 +463,10 @@ Semua poin ini akan diselesaikan di Fase 1 (repo console) dan Fase 2 (repo POS).
 
 | # | Keterbatasan | Dampak | Penanganan sementara |
 |---|---|---|---|
-| 1 | Workflow console hanya mengirim source | Deploy console masih manual | `console/deploy.sh` |
-| 2 | Scheduler invoice console tanpa lock | Console tidak boleh >1 replika | `replicas: 1` |
-| 3 | `docker-stack.yml` POS: 3 replika, port 4501 di-publish | RAM lebih besar dari perlu, port terbuka | Masih muat di 5 GB; port diblokir `DOCKER-USER` (setup-server.sh) |
-| 4 | Nama stack/service POS fixed (`agilix_pos-service`) | Belum bisa ada 2 instance POS di server ini | Cukup untuk demo; diubah saat prod dibuat |
-| 5 | Presigned URL POS memakai host internal `agilix-minio:9000` | Link presigned (kalau dipakai) tidak bisa dibuka browser | File publik memakai `S3_PUBLIC_URL` |
-| 6 | Backup hanya lokal, MinIO tidak di-backup | Data hilang kalau disk rusak | Tentukan tujuan backup off-site |
-| 7 | Swagger console selalu aktif | `/api-docs` console terbuka publik | Diterima untuk server internal/demo |
-| 8 | Object storage memakai fork komunitas (`pgsty/silo`), bukan MinIO resmi | Kelangsungan bergantung pada perawat fork | Tag di-pin; pantau rilis di silo.pgsty.com. Karena kompatibel S3, bisa pindah ke layanan lain tanpa ubah kode POS |
+| 1 | Scheduler invoice console tanpa lock | Console tidak boleh >1 replika | `replicas: 1` |
+| 2 | `docker-stack.yml` POS: 3 replika, port 4501 di-publish | RAM lebih besar dari perlu, port terbuka | Masih muat di 5 GB; port diblokir `DOCKER-USER` (setup-server.sh) |
+| 3 | Nama stack/service POS fixed (`agilix_pos-service`) | Belum bisa ada 2 instance POS di server ini | Cukup untuk demo; diubah saat prod dibuat |
+| 4 | Presigned URL POS memakai host internal `agilix-minio:9000` | Link presigned (kalau dipakai) tidak bisa dibuka browser | File publik memakai `S3_PUBLIC_URL` |
+| 5 | Backup hanya lokal, MinIO tidak di-backup | Data hilang kalau disk rusak | Tentukan tujuan backup off-site |
+| 6 | Swagger console selalu aktif | `/api-docs` console terbuka publik | Diterima untuk server internal/demo |
+| 7 | Object storage memakai fork komunitas (`pgsty/silo`), bukan MinIO resmi | Kelangsungan bergantung pada perawat fork | Tag di-pin; pantau rilis di silo.pgsty.com. Karena kompatibel S3, bisa pindah ke layanan lain tanpa ubah kode POS |

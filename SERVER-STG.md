@@ -225,10 +225,12 @@ docker) dan pasang public key CI ([README §8](README.md#8-github-secrets)):
 
 ```bash
 sudo adduser --disabled-password --gecos "" deploy && sudo usermod -aG docker deploy
-sudo install -d -o deploy -g deploy /home/deploy/agilix-pos /home/agilix-data-tier/console-prod
+sudo install -d -o deploy -g deploy /home/deploy/agilix-pos
+sudo chgrp deploy /opt/agilix/infra/console/.env && sudo chmod 640 /opt/agilix/infra/console/.env
 ```
 
 Di GitHub Secrets, port SSH-nya **2503** (`SERVER_PORT`, `DEPLOY_PORT`).
+Repo console juga butuh `GHCR_DEPLOY_TOKEN` di environment `Production`.
 
 Lalu ikuti README utama:
 - [§9 Deploy console](README.md#9-deploy-console)

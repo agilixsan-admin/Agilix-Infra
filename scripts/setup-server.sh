@@ -96,7 +96,6 @@ bash "$(dirname "$0")/block-swarm-ports.sh"
 
 echo "==> [8/8] Folder kerja + certbot"
 install -d -o "$DEPLOY_USER" -g "$DEPLOY_USER" /opt/agilix
-install -d -o "$DEPLOY_USER" -g "$DEPLOY_USER" /home/agilix-data-tier/console-prod
 install -d -o "$DEPLOY_USER" -g "$DEPLOY_USER" /home/$DEPLOY_USER/agilix-pos
 install -d /var/www/certbot
 install -d /etc/letsencrypt/renewal-hooks/deploy

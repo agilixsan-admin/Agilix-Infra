@@ -1,7 +1,7 @@
 # =============================================================================
 # Console service — Swarm stack "console"
-# Sementara di repo infra sampai Fase 1 (CI console) memindahkannya ke repo console.
-# Deploy lewat console/deploy.sh, jangan langsung.
+# Image dari GHCR (dibangun CI repo console). Deploy lewat console/deploy.sh
+# (dipanggil otomatis oleh CI), jangan "docker stack deploy" langsung.
 #
 # Hanya memakai env_file (tanpa blok environment: ${...}) supaya isi .env
 # tidak tertimpa nilai kosong.
@@ -14,7 +14,7 @@ networks:
 
 services:
   app-console:
-    image: agilix-console:${TAG:-latest}
+    image: ${CONSOLE_IMAGE:?CONSOLE_IMAGE wajib diisi, jalankan lewat console/deploy.sh}
     env_file:
       - /opt/agilix/infra/console/.env
     # agilix_network: supaya console bisa kirim webhook ke POS demo lewat jaringan internal
