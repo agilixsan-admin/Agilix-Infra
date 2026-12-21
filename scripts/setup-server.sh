@@ -92,35 +92,7 @@ for NET in infra_net agilix_network; do
 done
 
 echo "==> [7/8] Blokir port Swarm ingress dari internet (DOCKER-USER)"
-# Port yang dipublish Swarm (mode ingress) TIDAK melewati UFW.
-# Rule dipasang ulang setiap Docker start lewat systemd.
-cat > /usr/local/sbin/agilix-docker-user-fw.sh <<'EOF'
-#!/bin/sh
-# Blokir akses dari interface publik ke port ingress Swarm yang tidak boleh publik.
-IFACE=$(ip route show default | awk '{print $5; exit}')
-for PORT in 4501; do
-  iptables -C DOCKER-USER -i "$IFACE" -p tcp -m conntrack --ctorigdstport "$PORT" --ctdir ORIGINAL -j DROP 2>/dev/null || \
-  iptables -I DOCKER-USER -i "$IFACE" -p tcp -m conntrack --ctorigdstport "$PORT" --ctdir ORIGINAL -j DROP
-done
-EOF
-chmod 755 /usr/local/sbin/agilix-docker-user-fw.sh
-cat > /etc/systemd/system/agilix-docker-user-fw.service <<'EOF'
-[Unit]
-Description=Agilix: blokir port Swarm ingress dari internet
-After=docker.service
-Requires=docker.service
-
-[Service]
-Type=oneshot
-ExecStartPre=/bin/sleep 5
-ExecStart=/usr/local/sbin/agilix-docker-user-fw.sh
-RemainAfterExit=yes
-
-[Install]
-WantedBy=multi-user.target
-EOF
-systemctl daemon-reload
-systemctl enable --now agilix-docker-user-fw.service
+bash "$(dirname "$0")/block-swarm-ports.sh"
 
 echo "==> [8/8] Folder kerja + certbot"
 install -d -o "$DEPLOY_USER" -g "$DEPLOY_USER" /opt/agilix

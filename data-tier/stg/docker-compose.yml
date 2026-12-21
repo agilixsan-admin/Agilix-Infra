@@ -1,0 +1,64 @@
+# =============================================================================
+# Agilix Data Tier — varian SERVER BERSAMA (stack "stg" / eplant)
+#
+# Bedanya dengan data-tier/docker-compose.yml:
+#   - TIDAK ada Postgres sendiri. Database Agilix dibuat di dalam stg_postgres
+#     (Postgres 15 milik eplant) oleh scripts/stg-create-databases.sh.
+#   - Backup hanya mendump database Agilix, memakai role agilix_backup
+#     (bukan superuser eplant).
+# Redis dan MinIO sama persis dengan versi utama (diambil lewat "extends").
+#
+# Jalankan dari root repo:
+#   docker compose -f data-tier/stg/docker-compose.yml --env-file data-tier/.env up -d
+#
+# stg_postgres harus sudah tersambung ke agilix_network (lihat SERVER-STG.md).
+# =============================================================================
+name: agilix-data
+
+networks:
+  infra_net:
+    external: true
+  agilix_network:
+    external: true
+
+volumes:
+  redis_data:
+  minio_data:
+  backups:
+
+services:
+  agilix-redis:
+    extends:
+      file: ../docker-compose.yml
+      service: agilix-redis
+
+  agilix-minio:
+    extends:
+      file: ../docker-compose.yml
+      service: agilix-minio
+
+  # ---------------------------------------------------------------------------
+  # Backup harian database Agilix di stg_postgres (pg_dump terkompresi).
+  # Database eplant TIDAK ikut (role agilix_backup tidak punya akses ke sana).
+  # ---------------------------------------------------------------------------
+  postgres-backup:
+    image: prodrigestivill/postgres-backup-local:16-alpine
+    container_name: agilix_postgres_backup
+    restart: always
+    networks: [agilix_network]
+    logging:
+      driver: json-file
+      options: { max-size: '10m', max-file: '3' }
+    environment:
+      POSTGRES_HOST: stg_postgres
+      POSTGRES_DB: agilix_console,saji_demo
+      POSTGRES_USER: agilix_backup
+      POSTGRES_PASSWORD: ${AGILIX_BACKUP_PASSWORD}
+      SCHEDULE: '0 2 * * *'
+      TZ: Asia/Jakarta
+      BACKUP_KEEP_DAYS: 7
+      BACKUP_KEEP_WEEKS: 4
+      BACKUP_KEEP_MONTHS: 3
+      HEALTHCHECK_PORT: 8080
+    volumes:
+      - backups:/backups

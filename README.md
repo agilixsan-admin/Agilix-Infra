@@ -3,6 +3,8 @@
 Config dan panduan deploy server internal Agilix. Isinya: data tier, Nginx, dan console + POS demo (Saji).
 **Cakupan:** internal + demo saja. POS prod untuk customer **belum** ada di sini.
 
+> Memasang di server yang sudah menjalankan eplant (stack `stg`, Nginx + Postgres dipakai bersama)? Ikuti **[SERVER-STG.md](SERVER-STG.md)**, bukan README ini.
+
 | | |
 |---|---|
 | **Server** | Ubuntu 24.04 LTS · 5 vCPU · 5 GB RAM · 40 GB NVMe |
@@ -76,11 +78,13 @@ agilix-infra/
 ├── data-tier/
 │   ├── docker-compose.yml        Postgres, Redis, MinIO, backup
 │   ├── .env.example
-│   └── init/01-databases.sh      buat DB + user agilix_console & saji_demo
+│   ├── init/01-databases.sh      buat DB + user agilix_console & saji_demo
+│   └── stg/docker-compose.yml    varian server bersama: Redis, MinIO, backup (tanpa Postgres)
 ├── nginx/
 │   ├── nginx-stack.yml           stack Swarm "infra"
 │   ├── bootstrap.conf            HTTP saja (ambil SSL pertama kali)
-│   └── default.conf              config final HTTPS 4 domain
+│   ├── default.conf              config final HTTPS 4 domain
+│   └── stg/                      varian server bersama: di-mount ke conf.d stg_nginx
 ├── console/
 │   ├── stack.yml                 stack Swarm "console"
 │   ├── deploy.sh                 build + migrasi + deploy console
@@ -90,6 +94,9 @@ agilix-infra/
 └── scripts/
     ├── setup-server.sh           setup awal server (root, sekali)
     ├── init-env.sh               buat semua .env dengan secret acak yang cocok
+    ├── block-swarm-ports.sh      blokir port 4501 dari internet (dipanggil setup-server.sh)
+    ├── stg-create-databases.sh   varian server bersama: DB + user Agilix di stg_postgres
+    ├── stg-attach.sh             varian server bersama: sambungkan stg_nginx + stg_postgres
     ├── minio-init.sh             bucket saji-demo + user MinIO khusus POS
     └── certbot-renew-hook.sh     reload Nginx setelah SSL diperpanjang
 ```
