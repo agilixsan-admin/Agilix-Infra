@@ -239,6 +239,26 @@ Lalu ikuti README utama:
 
 ---
 
+## Salinan backup ke MinIO
+
+Backup harian (02:00) tersimpan di volume `agilix-data_backups`. Script ini
+menyalinnya ke bucket privat `agilix-backups` (user MinIO khusus: hanya baca/tulis
+bucket itu, tidak bisa menghapus; objek > 120 hari dihapus otomatis):
+
+```bash
+cd /opt/agilix/infra
+bash scripts/backup-to-minio.sh setup     # sekali: bucket + user, kunci ditulis ke data-tier/.env
+bash scripts/backup-to-minio.sh run       # uji salin sekarang
+bash scripts/backup-to-minio.sh list
+( crontab -l; echo '30 2 * * * bash /opt/agilix/infra/scripts/backup-to-minio.sh run >> $HOME/agilix-backup-minio.log 2>&1' ) | crontab -
+```
+
+> MinIO ini di disk yang sama: melindungi dari salah hapus/data rusak, **bukan**
+> dari server rusak. Untuk off-site, ganti `BACKUP_S3_URL`, `BACKUP_S3_ACCESS_KEY`,
+> `BACKUP_S3_SECRET_KEY` di `data-tier/.env` ke S3 lain (R2, S3, MinIO server lain).
+
+---
+
 ## Membatalkan bagian Nginx
 
 ```bash
