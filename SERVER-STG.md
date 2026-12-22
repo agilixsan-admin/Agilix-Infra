@@ -101,7 +101,7 @@ bash scripts/stg-create-databases.sh
 
 Aman dijalankan ulang. Tidak butuh password `dbadmin`.
 
-### 6. Jalankan data tier Agilix (Redis, MinIO, backup)
+### 6. Jalankan data tier Agilix (Redis, MinIO)
 
 ```bash
 docker compose -f data-tier/stg/docker-compose.yml --env-file data-tier/.env up -d
@@ -109,11 +109,7 @@ docker compose -f data-tier/stg/docker-compose.yml --env-file data-tier/.env ps
 bash scripts/minio-init.sh
 ```
 
-Uji backup sekali:
-
-```bash
-docker exec agilix_postgres_backup /backup.sh && docker exec agilix_postgres_backup ls -la /backups/last/
-```
+Backup database diatur terpisah lewat cron, lihat [Backup database ke MinIO](#backup-database-ke-minio).
 
 ### 7. Domain Agilix di stg_nginx
 
@@ -239,23 +235,79 @@ Lalu ikuti README utama:
 
 ---
 
-## Salinan backup ke MinIO
+## Backup database ke MinIO
 
-Backup harian (02:00) tersimpan di volume `agilix-data_backups`. Script ini
-menyalinnya ke bucket privat `agilix-backups` (user MinIO khusus: hanya baca/tulis
-bucket itu, tidak bisa menghapus; objek > 120 hari dihapus otomatis):
+Setiap hari **00:30 WIB**, `scripts/backup-to-minio.sh run` mendump setiap database
+Agilix (role `agilix_backup`, database eplant tidak ikut) lalu mengunggahnya ke
+bucket privat `agilix-backups`, **satu folder per database**:
+
+```
+agilix-backups/
+├── agilix_console/agilix_console-20261222.sql.gz
+├── saji_demo/saji_demo-20261222.sql.gz
+└── saji_prod_<tenant>/...      ← database instance baru otomatis ikut
+```
+
+- Database yang ikut: semua database yang pemiliknya role yang di-`GRANT` ke
+  `agilix_backup`. Instance baru cukup `GRANT <role_db> TO agilix_backup;`.
+- Di MinIO disimpan **30 hari**, lebih tua dihapus otomatis oleh MinIO
+  (ubah lewat `BACKUP_S3_RETENTION_DAYS` di `data-tier/.env`, lalu jalankan `setup` lagi). Salinan lokal 7 hari di volume
+  `agilix-data_backups`, folder `by-db/`.
+- User MinIO khusus backup hanya bisa baca/tulis bucket itu, tidak bisa menghapus.
+
+Pasang (sekali):
 
 ```bash
 cd /opt/agilix/infra
-bash scripts/backup-to-minio.sh setup     # sekali: bucket + user, kunci ditulis ke data-tier/.env
-bash scripts/backup-to-minio.sh run       # uji salin sekarang
+bash scripts/backup-to-minio.sh setup     # bucket + user, kunci ditulis ke data-tier/.env
+bash scripts/backup-to-minio.sh run       # uji: dump + upload sekarang
 bash scripts/backup-to-minio.sh list
-( crontab -l; echo '30 2 * * * bash /opt/agilix/infra/scripts/backup-to-minio.sh run >> $HOME/agilix-backup-minio.log 2>&1' ) | crontab -
 ```
+
+Cron dibaca dengan **zona waktu server**. Cek dulu:
+
+```bash
+timedatectl | grep "Time zone"
+```
+
+- Zona `Asia/Jakarta` → jam cron `30 0`
+- Zona `UTC` / `Etc/UTC` → jam cron `30 17` (00:30 WIB = 17:30 UTC hari sebelumnya)
+
+```bash
+JAM="30 0"   # ganti "30 17" kalau server UTC
+( crontab -l 2>/dev/null | grep -v backup-to-minio; echo "$JAM * * * bash /opt/agilix/infra/scripts/backup-to-minio.sh run >> \$HOME/agilix-backup-minio.log 2>&1" ) | crontab -
+crontab -l | grep backup-to-minio
+```
+
+Pindah dari container backup lama (`agilix_postgres_backup`, jam 02:00): container itu
+sudah tidak ada di `data-tier/stg/docker-compose.yml`. Hapus sekali setelah `git pull`:
+
+```bash
+docker rm -f agilix_postgres_backup
+```
+
+Dump lama di volume (`daily/`, `weekly/`, `monthly/`, `last/`) tidak terhapus otomatis;
+hapus kalau sudah tidak perlu:
+`docker run --rm -v agilix-data_backups:/b alpine rm -rf /b/daily /b/weekly /b/monthly /b/last`.
 
 > MinIO ini di disk yang sama: melindungi dari salah hapus/data rusak, **bukan**
 > dari server rusak. Untuk off-site, ganti `BACKUP_S3_URL`, `BACKUP_S3_ACCESS_KEY`,
 > `BACKUP_S3_SECRET_KEY` di `data-tier/.env` ke S3 lain (R2, S3, MinIO server lain).
+
+**Restore** (contoh `saji_demo`, ke database kosong, sebagai user aplikasi):
+
+```bash
+cd /opt/agilix/infra && set -a && . data-tier/.env && set +a
+docker service scale agilix_pos-service=0
+# buat ulang database kosong (sebagai dbadmin, lihat langkah 5), lalu:
+docker run --rm -v agilix-data_backups:/b alpine cat /b/by-db/saji_demo/saji_demo-20261222.sql.gz | gunzip | \
+  docker exec -i -e PGPASSWORD="$SAJI_DEMO_DB_PASSWORD" $(docker ps -qf name=stg_postgres) \
+  psql -h localhost -U saji_demo -d saji_demo -q -v ON_ERROR_STOP=1
+docker service scale agilix_pos-service=3
+```
+
+File yang sudah tidak ada di lokal (> 7 hari) bisa diunduh dari MinIO Console
+(`minio-admin.agilix.id` → bucket `agilix-backups`).
 
 ---
 

@@ -79,7 +79,7 @@ agilix-infra/
 │   ├── docker-compose.yml        Postgres, Redis, MinIO, backup
 │   ├── .env.example
 │   ├── init/01-databases.sh      buat DB + user agilix_console & saji_demo
-│   └── stg/docker-compose.yml    varian server bersama: Redis, MinIO, backup (tanpa Postgres)
+│   └── stg/docker-compose.yml    varian server bersama: Redis, MinIO (tanpa Postgres; backup lewat cron, lihat SERVER-STG.md)
 ├── nginx/
 │   ├── nginx-stack.yml           stack Swarm "infra"
 │   ├── bootstrap.conf            HTTP saja (ambil SSL pertama kali)
@@ -98,6 +98,7 @@ agilix-infra/
     ├── stg-create-databases.sh   varian server bersama: DB + user Agilix di stg_postgres
     ├── stg-attach.sh             varian server bersama: sambungkan stg_nginx + stg_postgres
     ├── minio-init.sh             bucket saji-demo + user MinIO khusus POS
+    ├── backup-to-minio.sh        varian server bersama: backup harian DB per folder ke MinIO (cron 00:30)
     └── certbot-renew-hook.sh     reload Nginx setelah SSL diperpanjang
 ```
 
